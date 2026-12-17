@@ -25,7 +25,7 @@ from app.main import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
-REAL_CSV = ROOT / "fpl_player_statistics.csv"
+REAL_CSV = ROOT / "tests" / "fixtures" / "fpl_player_statistics_gw5.csv"
 STATIC_DIR = ROOT / "static"
 REAL_TS_ISO = "2026-09-28T14:56:10.205677+00:00"
 GROSS = "Pascal Groß"
@@ -37,7 +37,7 @@ STATIC_ASSETS = ("/app.js", "/comparison.js", "/format.js", "/styles.css",
 def journey(tmp_path_factory):
     """``(client, settings)`` for one app whose lifespan runs for the module."""
     if not REAL_CSV.exists():
-        pytest.skip("fpl_player_statistics.csv not found in workspace root")
+        pytest.skip(f"{REAL_CSV} not found")
     tmp = tmp_path_factory.mktemp("integration")
     settings = Settings(
         csv_path=tmp / "fpl_player_statistics.csv",

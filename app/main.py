@@ -54,7 +54,8 @@ import logging
 import os
 import threading
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, AsyncIterator
 
@@ -74,6 +75,7 @@ from app.importer import (
     Retry,
     check_and_import,
 )
+from app.llm_predict import DEFAULT_CLAUDE_MODEL, ClaudePredictor
 from app.predict import MAX_HORIZON, MIN_HORIZON, MODEL_VERSION, Prediction, SeasonComplete, predict
 from app.search import DEFAULT_LIMIT, SearchIndex, SearchHit
 from app.stats import ActiveSnapshots, NoData, PlayerHistory, WeeklyChunk, load_active, player_history
@@ -110,6 +112,10 @@ class Settings:
     log_path: Path = DEFAULT_LOG_PATH
     static_dir: Path = Path("static")
     poll_interval: float = POLL_INTERVAL_SECONDS
+    # Claude predictions are on only when a key is set (ANTHROPIC_API_KEY via
+    # from_env). repr=False keeps the key out of logs and tracebacks.
+    anthropic_api_key: str | None = field(default=None, repr=False)
+    claude_model: str = DEFAULT_CLAUDE_MODEL
 
     def __post_init__(self) -> None:
         if not 0 < self.poll_interval <= MAX_POLL_INTERVAL_SECONDS:
@@ -131,6 +137,8 @@ class Settings:
             log_path=Path(env("FPL_LOG_PATH", str(d.log_path))),
             static_dir=Path(env("FPL_STATIC_DIR", str(d.static_dir))),
             poll_interval=float(env("FPL_POLL_INTERVAL", str(d.poll_interval))),
+            anthropic_api_key=env("ANTHROPIC_API_KEY") or None,
+            claude_model=env("FPL_CLAUDE_MODEL", d.claude_model),
         )
 
 
@@ -160,6 +168,14 @@ class InsightsService:
         self._view: DataView | None = None
         self._histories: dict[tuple[str, int], PlayerHistory | None] = {}
         self._predictions: dict[tuple[str, int, int, str], Prediction] = {}
+        self._claude: ClaudePredictor | None = None
+        if settings.anthropic_api_key:
+            try:
+                self._claude = ClaudePredictor(settings.anthropic_api_key, settings.claude_model)
+                logger.info("predictions use Claude (%s)", settings.claude_model)
+            except Exception as exc:  # e.g. SDK not installed
+                logger.error("Claude predictor unavailable (%s); using statistical model",
+                             type(exc).__name__)
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -221,14 +237,21 @@ class InsightsService:
 
     def prediction(self, view: DataView, player_id: int, horizon: int,
                    history: PlayerHistory) -> Prediction:
-        key = (view.data_version, player_id, horizon, MODEL_VERSION)
+        version = self._claude.version if self._claude else MODEL_VERSION
+        key = (view.data_version, player_id, horizon, version)
         with self._lock:
             cached = self._predictions.get(key)
         if cached is not None:
             return cached
-        result = predict(player_id, horizon, history, data_version=view.data_version)
-        with self._lock:
-            self._predictions[key] = result
+        if self._claude is not None:
+            result = self._claude.predict(player_id, horizon, history,
+                                          data_version=view.data_version)
+        else:
+            result = predict(player_id, horizon, history, data_version=view.data_version)
+        # Don't cache a fallback, so the next request tries Claude again.
+        if self._claude is None or result.method == "claude":
+            with self._lock:
+                self._predictions[key] = result
         return result
 
     # -- imports (used by task 13.1's startup import and poller) -----------
@@ -537,7 +560,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                   "total": str,                # == sum of predicted
                   low_confidence: bool,        # < 3 gameweeks of history
                   based_on_extracted_at: ISO-8601 with offset,
-                  data_version: str, model_version: str}
+                  data_version: str, model_version: str,
+                  method: "claude" | "statistical",
+                  reasoning: str}              # Claude's explanation or ""
                | {"player_id": id, "error": str}],   # per-player failure
              "based_on_extracted_at": ISO-8601 with offset | null,
              "data_version": str}
@@ -556,16 +581,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         svc = _service(request)
         view = svc.refresh()
         latest = svc.store.latest()
+        histories = {pid: svc.history(view, pid) for pid in body.player_ids}
+        found = [pid for pid, h in histories.items() if h is not None]
+        # Claude calls take seconds each, so players run in parallel. The
+        # statistical model is fast; the pool costs little either way.
+        with ThreadPoolExecutor(max_workers=max(1, len(found))) as pool:
+            futures = {pid: pool.submit(svc.prediction, view, pid, body.horizon,
+                                        histories[pid]) for pid in found}
         entries: list[dict[str, Any]] = []
         succeeded = 0
         season_complete = 0
         for pid in body.player_ids:
-            history = svc.history(view, pid)
-            if history is None:
+            if histories[pid] is None:
                 entries.append({"player_id": pid, "error": f"Player {pid} not found"})
                 continue
             try:
-                result = svc.prediction(view, pid, body.horizon, history)
+                result = futures[pid].result()
             except SeasonComplete:
                 season_complete += 1
                 entries.append({"player_id": pid, "error": SEASON_COMPLETE_DETAIL})

@@ -13,12 +13,15 @@ settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
 
 # Workspace root (parent of the tests/ directory).
 ROOT = Path(__file__).resolve().parent.parent
-REAL_CSV = ROOT / "fpl_player_statistics.csv"
+# A frozen copy of the original GW5 extract (2026-09-28). The workspace-root
+# fpl_player_statistics.csv is replaced by `py -m app.fetch_fpl`, so tests use
+# this fixture to keep their expected values stable.
+REAL_CSV = ROOT / "tests" / "fixtures" / "fpl_player_statistics_gw5.csv"
 
 
 @pytest.fixture
 def real_csv_path() -> Path:
-    """Path to the real dataset file in the workspace root."""
+    """Path to the frozen real GW5 dataset file."""
     if not REAL_CSV.exists():
-        pytest.skip("fpl_player_statistics.csv not found in workspace root")
+        pytest.skip(f"{REAL_CSV} not found")
     return REAL_CSV

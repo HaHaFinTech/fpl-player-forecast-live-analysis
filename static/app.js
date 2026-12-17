@@ -630,6 +630,10 @@ function predictionCard(row) {
     card.append(el('p', { className: 'banner banner-warning', text: LOW_CONFIDENCE_MESSAGE }));
   }
   card.append(predictionTable(player.player_name, row.prediction));
+  const { method, reasoning } = row.prediction;
+  const source = method === 'claude' ? 'Predicted by Claude' : 'Statistical model';
+  card.append(el('p', { className: 'muted', text: source }));
+  if (reasoning) card.append(el('p', { className: 'prediction-reasoning', text: reasoning }));
   return card;
 }
 

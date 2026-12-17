@@ -109,6 +109,8 @@ class Prediction:
     data_version: str
     model_version: str
     low_confidence: bool
+    method: str = "statistical"  # "claude" when app.llm_predict produced it
+    reasoning: str = ""  # Claude's short explanation; "" for the statistical model
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready form with 2-dp strings (API payload)."""
@@ -120,6 +122,8 @@ class Prediction:
             "based_on_extracted_at": self.based_on_extracted_at.isoformat(),
             "data_version": self.data_version,
             "model_version": self.model_version,
+            "method": self.method,
+            "reasoning": self.reasoning,
             "gameweeks": [g.to_dict() for g in self.gameweeks],
         }
 

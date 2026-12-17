@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FPL Player Insights</title>
+  <link rel="stylesheet" href="styles.css">
+  <!-- Chart.js v4.4.4 UMD build (MIT License, https://www.chartjs.org),
+       vendored from node_modules/chart.js/dist/chart.umd.js. Exposes window.Chart.
+       app.js must cope with it failing to load (table-only fallback). -->
+  <script src="vendor/chart.umd.js" defer></script>
+  <script src="app.js" type="module"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <h1>FPL Player Insights</h1>
+    <!-- Freshness (Req 3.1, 3.2). app.js fills these from GET /api/meta. -->
+    <p class="freshness" id="freshness">
+      <span>Data extracted: <time id="freshness-extracted">No data imported yet</time></span>
+      <span>Latest gameweek: <span id="freshness-gameweek">–</span></span>
+    </p>
+    <!-- Update banner (Req 3.3), hidden until data_version changes. -->
+    <div id="update-banner" class="banner banner-warning" hidden>
+      <p>Updated data is available.</p>
+      <button type="button" id="update-reload">Reload data</button>
+    </div>
+  </header>
+
+  <!-- Polite live region for announcements: limit reached, no results,
+       updated data, errors. -->
+  <div id="announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <main id="main" tabindex="-1">
+    <!--
+      Element ids used by app.js (tasks 12.2–12.4):
+        #freshness-extracted  <time>; set textContent + datetime attr (local time zone)
+        #freshness-gameweek   latest gameweek number
+        #update-banner        banner shown when data_version changes (remove `hidden`)
+        #update-reload        button inside the banner
+        #announcer            aria-live="polite" region for announcements
+        #search-form          search form (submit is prevented by app.js)
+        #search-input         combobox input (role=combobox, aria-controls=search-results)
+        #search-results       role=listbox <ul>, hidden until results; options get
+                              role=option + ids, active one via aria-activedescendant
+        #search-status        visible status text ("No players found", etc.)
+        #club-filter          single <select>; value "" = all clubs. Sent as a
+        #position-filter      repeatable `club` / `position` param when non-empty.
+                              Options are filled from the search response's
+                              `clubs` / `positions` arrays.
+        #player-view          section for the player performance view
+        #player-view-content  container app.js renders into
+        #comparison-list      <ul> of selected players (remove buttons per item)
+        #comparison-empty     text shown when the list is empty
+        #horizon-form         prediction controls form
+        #horizon-short / #horizon-long  radio buttons (name="horizon-range")
+        #horizon              number input; min/max switched to 1–6 or 7–20
+        #get-predictions      submit button for POST /api/predictions
+        #predictions-hint     visible hint while the comparison list is empty
+                              (button's aria-describedby)
+        #predictions          container for the side-by-side prediction grid
+      Filters are single-selects with an "All" option for simplicity; the
+      API accepts repeatable params so multi-select could be added later.
+    -->
+
+    <section id="search-section" aria-labelledby="search-heading">
+      <h2 id="search-heading">Find a player</h2>
+      <form id="search-form" role="search" autocomplete="off">
+        <div class="field combobox">
+          <label for="search-input">Player name</label>
+          <input id="search-input" type="text" name="q"
+                 role="combobox"
+                 aria-expanded="false"
+                 aria-controls="search-results"
+                 aria-autocomplete="list"
+                 aria-describedby="search-hint"
+                 spellcheck="false">
+          <p id="search-hint" class="hint">Type at least 2 characters. Use the arrow keys to move through results and Enter to open a player.</p>
+          <ul id="search-results" role="listbox" aria-label="Matching players" hidden></ul>
+        </div>
+        <div class="filters">
+          <div class="field">
+            <label for="club-filter">Club</label>
+            <select id="club-filter" name="club">
+              <option value="">All clubs</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="position-filter">Position</label>
+            <select id="position-filter" name="position">
+              <option value="">All positions</option>
+            </select>
+          </div>
+        </div>
+        <p id="search-status" class="status"></p>
+      </form>
+    </section>
+
+    <section id="player-view" aria-labelledby="player-view-heading">
+      <h2 id="player-view-heading">Player performance</h2>
+      <div id="player-view-content">
+        <p class="muted">Search for a player and select them to see their performance.</p>
+      </div>
+    </section>
+
+    <section id="comparison-section" aria-labelledby="comparison-heading">
+      <h2 id="comparison-heading">Comparison list</h2>
+      <p class="hint">Add up to 5 players to compare their predicted performance.</p>
+      <p id="comparison-empty" class="muted">No players selected yet.</p>
+      <ul id="comparison-list" class="comparison-list"></ul>
+    </section>
+
+    <section id="prediction-section" aria-labelledby="prediction-heading">
+      <h2 id="prediction-heading">Predictions</h2>
+      <!-- Req 9.3 and design clarification 11 -->
+      <p id="prediction-disclaimer" class="banner banner-info">
+        Predictions are statistical estimates, not guarantees of real outcomes.
+        The model does not account for fixtures or opponent strength.
+      </p>
+      <form id="horizon-form">
+        <fieldset>
+          <legend>Prediction horizon</legend>
+          <div class="radio">
+            <input type="radio" id="horizon-short" name="horizon-range" value="short" checked>
+            <label for="horizon-short">Short term (1–6 gameweeks)</label>
+          </div>
+          <div class="radio">
+            <input type="radio" id="horizon-long" name="horizon-range" value="long">
+            <label for="horizon-long">Long term (7–20 gameweeks)</label>
+          </div>
+          <div class="field">
+            <label for="horizon">Number of gameweeks</label>
+            <input type="number" id="horizon" name="horizon" min="1" max="6" value="3" step="1" inputmode="numeric">
+          </div>
+        </fieldset>
+        <button type="submit" id="get-predictions" class="button-primary"
+                aria-describedby="predictions-hint">Get predictions</button>
+        <!-- Shown while the comparison list is empty; app.js toggles it. -->
+        <p id="predictions-hint" class="hint">Add at least one player to the comparison list (use "Add to comparison" on a player's page).</p>
+      </form>
+      <div id="predictions" class="predictions"></div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "fpl-player-insights",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests_js/**/*.test.js\""
+  },
+  "devDependencies": {
+    "chart.js": "4.4.4",
+    "fast-check": "3.22.0"
+  }
+}

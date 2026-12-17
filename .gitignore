@@ -1,0 +1,15 @@
+# Runtime data and logs (keep the directories)
+data/*
+!data/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.hypothesis/
+.venv/
+
+# Node
+node_modules/

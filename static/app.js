@@ -30,7 +30,7 @@ import {
   HORIZON_RANGES, validateHorizon, clampHorizon, mergePredictions, predictionsHeading,
   predictionPrecheck, emptyListHintState,
 } from './format.js';
-import { add as addToList, remove as removeFromList } from './comparison.js';
+import { add as addToList, remove as removeFromList, MAX } from './comparison.js';
 
 export const META_POLL_MS = 60_000;
 export const SEARCH_DEBOUNCE_MS = 150;
@@ -347,21 +347,39 @@ function comparisonEntry(player) {
   };
 }
 
+/**
+ * Show the outcome next to the "Add to comparison" button. The comparison
+ * list is usually off-screen, so without this a click looks like it did
+ * nothing. Not a live region: announce() already speaks the same message.
+ */
+function showAddStatus(status, message, isError = false) {
+  if (!status) return;
+  const link = el('a', { text: 'View comparison list' });
+  link.href = '#comparison-section';
+  status.replaceChildren(document.createTextNode(`${message}. `), link);
+  status.classList.toggle('error', isError);
+}
+
 /** Add a player to the Comparison_List and announce the outcome (Req 7.1–7.4). */
-function addToComparison(player) {
+function addToComparison(player, status) {
   const entry = comparisonEntry(player);
   const result = addToList(state.comparison, entry);
   if (result.error) {
     announce(result.error.message);
+    showAddStatus(status, result.error.message.replace(/\.$/, ''), true);
     return;
   }
   if (result.list === state.comparison) {
-    announce(`${entry.player_name} is already in the comparison list`);
+    const message = `${entry.player_name} is already in the comparison list`;
+    announce(message);
+    showAddStatus(status, message);
     return;
   }
   state.comparison = result.list;
   renderComparison();
-  announce(`${entry.player_name} added to comparison`);
+  const message = `${entry.player_name} added to comparison`;
+  announce(message);
+  showAddStatus(status, `${message} (${state.comparison.length} of ${MAX})`);
 }
 
 function renderPlayer(data) {
@@ -386,8 +404,9 @@ function renderPlayer(data) {
 
   const addButton = el('button', { text: 'Add to comparison' });
   addButton.type = 'button';
-  addButton.addEventListener('click', () => addToComparison(player));
-  nodes.push(addButton);
+  const addStatus = el('p', { className: 'status' });
+  addButton.addEventListener('click', () => addToComparison(player, addStatus));
+  nodes.push(addButton, addStatus);
 
   nodes.push(renderOverall(data.overall), renderAverages(data.averages));
 
